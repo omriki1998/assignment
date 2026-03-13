@@ -1,48 +1,75 @@
-- Quick Start
+# Apache Log Statistical Reporter
 
-    - Install dependencies:
-        pip install -r requirements.txt
+## Quick Start
 
-    - Run with the defaults included in this repo:
-        python main.py apache_log.txt
+Install dependencies:
+```bash
+pip install -r requirements.txt
+```
 
-    - Or specify a custom GeoLite2 database path:
-        python main.py apache_log.txt --geodb /path/to/GeoLite2-Country.mmdb
+Run with the defaults included in this repo:
+```bash
+python main.py apache_log.txt
+```
 
-- High Level Design
+Or specify a custom GeoLite2 database path:
+```bash
+python main.py apache_log.txt --geodb /path/to/GeoLite2-Country.mmdb
+```
 
-    - main - the orchestrator. calls all the components.
+---
 
-    - LogParser - reads the logs file, iterates over all lines and parses the log using regex into  LogEntry objects
+## High Level Design
 
-    - LogEntry - a data object, for transferring the parsed log from the LogParser to the Analyzers
+| Component | Responsibility |
+|---|---|
+| **main** | Orchestrator — initializes and wires all components together |
+| **LogParser** | Reads the log file, iterates over all lines, and parses each into a `LogEntry` using regex |
+| **LogEntry** | Data object that transfers a parsed log line from `LogParser` to the analyzers |
+| **Analyzer** | Handles data analysis for a single dimension. Each analyzer is initialized once and keeps its results in memory |
+| **ReportBuilder** | Aggregates results from all analyzers into a single object, ready for formatting |
+| **Formatter** | Abstract interface — each implementation must implement `format()`. Currently `PlainTextFormatter` is provided |
 
-    - Analyzer - handles the data analysis for a single dimension. each analyzer is initialized once and keeps track of its result in memory.
+---
 
-    - ReportBuilder - aggregates all the data from the analyzers into one object, ready for the formatter handling.
+## Key Abstractions
 
-    - Formatter - an abstract formatter, each formatter that implements it must implement the format function. In our case, PlainTextFormatter is implemented.
+### Analyzer
+All components work directly with the `Analyzer` interface. Each analyzer must implement:
+- `name` — how the dimension will be labeled in the report
+- `process(entry)` — receives the full `LogEntry` and updates internal state
+- `close()` _(optional)_ — closes any resources held by the analyzer (e.g. a database connection)
 
-- Key abstractions and interfaces:
+### Formatter
+Each formatter must implement `format(data: list[dict])`, where the input is the output of `ReportBuilder`. The `main` decides which formatter to use.
 
-    - Analyzer: all components work directly with the Analyzer interface, each analyzer must implement its own process and name functions. In addition, it can implement a close function, that will close relevant resources if needed.
+---
 
-    - Formatter: the main defines what type of formatter it wants to use. Each formatter must receive the list of dict - the output of the ReportBuilder.
+## Extensibility
 
-- How you will handle extensibility
+**Adding a new dimension (analyzer)**
+1. Create a new class in `analyzers/` that extends `BaseAnalyzer`
+2. Implement `name` and `process()` — the analyzer receives the full `LogEntry` and decides what to extract
+3. Add it to the analyzers list in `main.py`
 
-    - Adding dimensions (analyzers): simply need to add a new analyzer to the analyzer folder, implement its name function (how it will be printed in the report) and the process function. each analyzer gets the complete LogEntry object, and the analyzer decides what to do with the data. then, add the analyzer to the list of analyzers in the main.
+**Adding a new output format**
+1. Create a new class that implements the `Formatter` interface
+2. Implement `format(data: list[dict])` — the input is the structured output of `ReportBuilder`
+3. Swap it in at the `main.py` call site
 
-    - Adding formats: The report builder aggregates all the data for the report, sorts and organizes it, and outputs a dict that is ready to be formatted. Therefore, to add a new formatter only need to add a new formatter class that implements the format function, and receives as an arg list[dict], which is the output of ReportBuilder.
+---
 
-- Technology choices and rationale
+## Technology Choices
 
-    - Why I chose Python: 
-        fast development, it has a rich ecosystem for parsing/data tasks, readable code that demonstrates design patterns clearly
+| Choice | Rationale |
+|---|---|
+| **Python** | Fast development, rich ecosystem for parsing and data tasks, readable code that demonstrates design patterns clearly |
+| **ua_parser** | Long-standing library, reliable and widely recommended for user-agent parsing |
 
-    - Why I chose ua_parser:
-        has been around for the longest time, reliable and widely recommended
+---
 
-- Any trade-offs or assumptions
-    Currently the parsing loop is single-threaded, which means each LogEntry is fed to all analyzers sequentially. If process() were expensive, this becomes a bottleneck. Python specifically makes this worse because of the GIL (Global Interpreter Lock) — even with threads, only one thread executes Python bytecode at a time, so true parallelism requires multiprocessing instead of threading, which adds overhead.
-    A language without a GIL (Go, Java, Rust) could run analyzers concurrently on each entry with real threads.
+## Trade-offs & Assumptions
+
+The parsing loop is single-threaded — each `LogEntry` is fed to all analyzers sequentially. If `process()` were expensive, this becomes a bottleneck.
+
+Python's GIL makes this worse: even with threads, only one thread executes Python bytecode at a time, so true parallelism requires multiprocessing, which adds overhead. A language without a GIL (Go, Java, Rust) could run analyzers concurrently on each entry with real threads.
